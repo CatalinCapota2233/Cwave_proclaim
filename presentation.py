@@ -1,5 +1,9 @@
 """Cwave Proclaim, Phase 2: presentation builder and live output."""
+import ctypes
 import math
+import re
+import subprocess
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
@@ -23,11 +27,15 @@ def save_items(con, pid, items):
             "VALUES(?,?,?,?,?)", [(pid, i, *item) for i, item in enumerate(items)])
 
 
+OPTIONS = {"scale": 100, "color": "white", "background": ""}
+
+
 def render(canvas, width, height, text, path, mode):
     """mode: '' normal, 'clear' background only, 'black' nothing."""
     canvas.delete("all")
     if mode == "black":
         return
+    path = path or OPTIONS["background"]
     if path:
         key = (path, width, height)
         if getattr(canvas, "key", None) != key:
@@ -43,7 +51,7 @@ def render(canvas, width, height, text, path, mode):
             canvas.create_image(width // 2, height // 2, image=canvas.image)
     if mode == "clear" or not text:
         return
-    size, shift = max(8, height // 11), max(1, height // 300)
+    size, shift = max(8, height * OPTIONS["scale"] // 1100), max(1, height // 300)
     while True:  # shrink long slides until they fit
         font = ("TkDefaultFont", -size, "bold")
         probe = canvas.create_text(width // 2, height // 2, text=text, font=font,
@@ -53,9 +61,39 @@ def render(canvas, width, height, text, path, mode):
         if box[3] - box[1] <= height * .9 or size <= 8:
             break
         size -= 2
-    for offset, color in ((shift, "black"), (0, "white")):
+    for offset, color in ((shift, "black"), (0, OPTIONS["color"])):
         canvas.create_text(width // 2 + offset, height // 2 + offset, text=text, fill=color,
                            font=font, width=int(width * .9), justify="center")
+
+
+def second_monitor():
+    """(width, height, x, y) of a non-primary monitor, or None."""
+    found = []  # (width, height, x, y, primary)
+    if sys.platform == "win32":
+        from ctypes import wintypes
+        kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                  ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+        def add(_monitor, _dc, rect, _data):
+            r = rect.contents
+            found.append((r.right - r.left, r.bottom - r.top, r.left, r.top,
+                          r.left == 0 and r.top == 0))
+            return True
+        ctypes.windll.user32.EnumDisplayMonitors(None, None, kind(add), 0)
+    else:
+        try:
+            text = subprocess.run(["xrandr", "--query"], capture_output=True,
+                                  text=True, timeout=3).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        for primary, *box in re.findall(
+                r" connected (primary )?(\d+)x(\d+)\+(\d+)\+(\d+)", text):
+            found.append((*map(int, box), bool(primary)))
+    if len(found) < 2:
+        return None
+    main_screen = next((s for s in found if s[4]),
+                       next((s for s in found if s[2:4] == (0, 0)), found[0]))
+    return next((s[:4] for s in found if s != main_screen and s[2:4] != main_screen[2:4]), None)
 
 
 class PresentationPage(tk.Frame):
@@ -107,8 +145,7 @@ class PresentationPage(tk.Frame):
         self.row(right, ("Close output", self.close_output))
         self.status = label(right, "Output closed", fg=TEXT)
         self.status.pack(fill="x")
-        label(right, "Drag the output window to the projector,\nthen press F11 or "
-                     "double-click it.", justify="left").pack(fill="x", pady=8)
+        label(right, "A second monitor is used automatically.\nF11 or double-click: full screen.", justify="left").pack(fill="x", pady=8)
         self.reload()
 
     def row(self, parent, *actions):
@@ -248,11 +285,22 @@ class PresentationPage(tk.Frame):
             self.status["text"] = state[self.mode]
 
     def go_live(self):
-        self.mode, self.live = "", self.current()
+        self.send(self.current())
+
+    def send(self, slide):
+        self.mode, self.live = "", slide
         if not self.output:
             self.output = tk.Toplevel(self, bg="black")
             self.output.title("Cwave Proclaim output")
-            self.output.geometry("960x540")
+            second = second_monitor()
+            if second:
+                width, height, x, y = second
+                window = self.output
+                window.geometry(f"{width}x{height}+{x}+{y}")
+                window.after(300, lambda: window.winfo_exists()
+                             and window.attributes("-fullscreen", True))
+            else:
+                self.output.geometry("960x540")
             self.screen = tk.Canvas(self.output, bg="black", highlightthickness=0)
             self.screen.pack(fill="both", expand=True)
             self.screen.bind("<Configure>", lambda _: self.draw_output())

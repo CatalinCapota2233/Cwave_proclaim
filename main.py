@@ -387,8 +387,8 @@ class App(tk.Tk):
         label(nav, "Cwave Proclaim", fg=TEXT, font=("TkDefaultFont", 14, "bold")).pack(
             fill="x", pady=(0, 16))
         self.nav = {}
-        for name, phase in (("Dashboard", 0), ("Songs", 0), ("Bible", 3), ("Media", 4),
-                            ("Presentations", 0), ("Schedule", "later"), ("Settings", 4)):
+        for name, phase in (("Dashboard", 0), ("Songs", 0), ("Bible", 0), ("Media", 0),
+                            ("Presentations", 0), ("Schedule", "later"), ("Settings", 0)):
             item = button(nav, f"{name} ({phase if phase == 'later' else f'phase {phase}'})" if phase else name,
                           lambda n=name: self.show(n), anchor="w", width=20)
             item.pack(fill="x", pady=2)
@@ -410,14 +410,22 @@ class App(tk.Tk):
         button(dashboard, "New song", self.new_song, primary=True).pack(anchor="w", pady=20)
         from presentation import PresentationPage  # imported here to avoid a cycle
         self.live = PresentationPage(area, self.db)
-        self.pages = {"Dashboard": dashboard, "Songs": self.songs, "Presentations": self.live}
+        from bible import BiblePage
+        from library import MediaPage, SettingsPage, load_options
+        load_options(self.db.con)
+        self.bible = BiblePage(area, self.db, self.live)
+        self.pages = {"Dashboard": dashboard, "Songs": self.songs, "Presentations": self.live,
+                      "Bible": self.bible,
+                      "Media": MediaPage(area, self.db, self.live),
+                      "Settings": SettingsPage(area, self.db, self.songs)}
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
 
         self.bind("<Control-n>", lambda _: self.new_song())
         self.bind("<Control-s>", lambda _: self.songs.save())
         self.bind("<Control-f>", lambda _: (self.show("Songs"), self.songs.search_entry.focus_set()))
-        self.bind("<Key>", lambda e: self.page == "Presentations" and self.live.key(e))
+        keyed = {n: self.pages[n] for n in ("Presentations", "Bible", "Media")}
+        self.bind("<Key>", lambda e: self.page in keyed and keyed[self.page].key(e))
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.show("Dashboard")
 
