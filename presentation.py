@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tkinter as tk
+from fractions import Fraction
 from tkinter import ttk, messagebox, simpledialog
 
 from main import BG, TEXT, button, label, listbox, entry, parse_slides
@@ -42,9 +43,11 @@ def render(canvas, width, height, text, path, mode):
             canvas.key, canvas.image = key, None
             try:
                 image = tk.PhotoImage(file=path)
-                ratio = max(image.width() / width, image.height() / height)
-                canvas.image = (image.subsample(math.ceil(ratio)) if ratio > 1
-                                else image.zoom(max(1, int(1 / ratio))))
+                fit = min(width / image.width(), height / image.height())
+                scale = Fraction(fit).limit_denominator(6) or Fraction(1, math.ceil(1 / fit))
+                canvas.image = tk.PhotoImage()
+                canvas.image.tk.call(canvas.image, "copy", image, "-zoom", scale.numerator,
+                                     "-subsample", scale.denominator)
             except tk.TclError:
                 pass  # missing or unreadable file: stay on black
         if canvas.image:

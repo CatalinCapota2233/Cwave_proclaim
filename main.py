@@ -178,7 +178,7 @@ class SongPage(tk.Frame):
         self.search_entry = entry(side, self.query)
         self.search_entry.pack(fill="x", ipady=4, pady=(2, 8))
         button(side, "New song", self.new, primary=True).pack(side="bottom", fill="x", pady=(8, 0))
-        self.songs = listbox(side, width=28)
+        self.songs = listbox(side, width=20)
         self.songs.pack(fill="y", expand=True)
         self.songs.bind("<<ListboxSelect>>", self.on_select)
 
@@ -196,7 +196,7 @@ class SongPage(tk.Frame):
         button(bar, "Save song", self.save, primary=True).pack(side="left")
         button(bar, "Delete song", self.delete).pack(side="right")
         self.lyrics = tk.Text(box, bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
-                              undo=True, wrap="word", width=40, height=10, padx=10, pady=8,
+                              undo=True, wrap="word", width=20, height=10, padx=10, pady=8,
                               font=("TkDefaultFont", 12))
         self.lyrics.pack(fill="both", expand=True, pady=(2, 0))
         self.lyrics.bind("<KeyRelease>", lambda _: self.show_slides())
@@ -205,7 +205,7 @@ class SongPage(tk.Frame):
         side = tk.Frame(self, bg=BG)
         side.grid(row=0, column=2, sticky="ns", padx=(16, 0))
         label(side, "Slide order").pack(fill="x")
-        self.slides = listbox(side, height=10, width=36)
+        self.slides = listbox(side, height=10, width=24)
         self.slides.pack(fill="both", expand=True, pady=(2, 8))
         self.slides.bind("<<ListboxSelect>>", lambda _: self.draw())
         moves = tk.Frame(side, bg=BG)
@@ -422,7 +422,7 @@ class App(tk.Tk):
             page.grid(row=0, column=0, sticky="nsew")
 
         self.bind("<Control-n>", lambda _: self.new_song())
-        self.bind("<Control-s>", lambda _: self.songs.save())
+        self.bind("<Control-s>", lambda _: self.page == "Songs" and self.songs.save())
         self.bind("<Control-f>", lambda _: (self.show("Songs"), self.songs.search_entry.focus_set()))
         keyed = {n: self.pages[n] for n in ("Presentations", "Bible", "Media")}
         self.bind("<Key>", lambda e: self.page in keyed and keyed[self.page].key(e))

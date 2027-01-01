@@ -84,8 +84,10 @@ class BiblePage(tk.Frame):
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as error:
             messagebox.showerror("Import failed", f"This file could not be read:\n{error!r}")
             return
-        self.translation.set("")
         self.reload()
+        self.translation.set(self.rows(
+            "SELECT translation FROM bible_references ORDER BY id DESC LIMIT 1")[0][0])
+        self.fill_books()
         messagebox.showinfo("Bible imported", f"{count} verses imported.")
 
     def fill(self, box, values):
