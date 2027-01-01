@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Cwave Worship, Phase 1: main window, navigation, database, song manager."""
+"""Cwave Proclaim: main window, navigation, database, song manager."""
 import math
 import os
+import shutil
 import sqlite3
 import sys
 import unicodedata
@@ -63,9 +64,13 @@ def data_path():
         base = Path(os.environ.get("APPDATA", Path.home()))
     else:
         base = Path.home() / ".local" / "share"
-    folder = base / "CwaveWorship"
+    folder = base / "CwaveProclaim"
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / "cwave_worship.db"
+    database = folder / "cwave_proclaim.db"
+    old = base / "CwaveWorship" / "cwave_worship.db"  # data from the previous name
+    if old.exists() and not database.exists():
+        shutil.copy(old, database)
+    return database
 
 
 class Database:
@@ -123,6 +128,8 @@ class Database:
 
     def delete(self, song_id):
         with self.con:
+            self.con.execute("UPDATE presentation_items SET ref_id=NULL "
+                             "WHERE kind='song' AND ref_id=?", (song_id,))
             self.con.execute("DELETE FROM songs WHERE id=?", (song_id,))
 
 
@@ -363,7 +370,7 @@ class SongPage(tk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Cwave Worship")
+        self.title("Cwave Proclaim")
         self.geometry("1200x720")
         self.minsize(1050, 650)
         self.configure(bg=BG)
@@ -377,12 +384,12 @@ class App(tk.Tk):
 
         nav = tk.Frame(self, bg=PANEL, padx=10, pady=14)
         nav.pack(side="left", fill="y")
-        label(nav, "Cwave Worship", fg=TEXT, font=("TkDefaultFont", 14, "bold")).pack(
+        label(nav, "Cwave Proclaim", fg=TEXT, font=("TkDefaultFont", 14, "bold")).pack(
             fill="x", pady=(0, 16))
         self.nav = {}
         for name, phase in (("Dashboard", 0), ("Songs", 0), ("Bible", 3), ("Media", 4),
-                            ("Presentations", 2), ("Schedule", 2), ("Settings", 4)):
-            item = button(nav, f"{name} (phase {phase})" if phase else name,
+                            ("Presentations", 0), ("Schedule", "later"), ("Settings", 4)):
+            item = button(nav, f"{name} ({phase if phase == 'later' else f'phase {phase}'})" if phase else name,
                           lambda n=name: self.show(n), anchor="w", width=20)
             item.pack(fill="x", pady=2)
             if phase:
@@ -401,13 +408,16 @@ class App(tk.Tk):
         self.recent = label(dashboard, "", fg=TEXT, justify="left")
         self.recent.pack(fill="x")
         button(dashboard, "New song", self.new_song, primary=True).pack(anchor="w", pady=20)
-        self.pages = {"Dashboard": dashboard, "Songs": self.songs}
+        from presentation import PresentationPage  # imported here to avoid a cycle
+        self.live = PresentationPage(area, self.db)
+        self.pages = {"Dashboard": dashboard, "Songs": self.songs, "Presentations": self.live}
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
 
         self.bind("<Control-n>", lambda _: self.new_song())
         self.bind("<Control-s>", lambda _: self.songs.save())
         self.bind("<Control-f>", lambda _: (self.show("Songs"), self.songs.search_entry.focus_set()))
+        self.bind("<Key>", lambda e: self.page == "Presentations" and self.live.key(e))
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.show("Dashboard")
 
@@ -416,6 +426,9 @@ class App(tk.Tk):
             count = len(self.db.search())
             self.summary["text"] = f"{count} song{'s' if count != 1 else ''} in your library"
             self.recent["text"] = "\n".join(r[0] for r in self.db.recent()) or "No songs yet."
+        self.page = name
+        if name == "Presentations":
+            self.live.reload()
         self.pages[name].tkraise()
         for key, item in self.nav.items():
             item["bg"] = ACCENT if key == name else FIELD
