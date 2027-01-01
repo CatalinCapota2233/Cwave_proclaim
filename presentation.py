@@ -1,6 +1,8 @@
 """Cwave Proclaim, Phase 2: presentation builder and live output."""
 import ctypes
 import math
+import os
+import shutil
 import re
 import subprocess
 import sys
@@ -8,7 +10,7 @@ import tkinter as tk
 from fractions import Fraction
 from tkinter import ttk, messagebox, simpledialog
 
-from main import BG, TEXT, button, label, listbox, entry, parse_slides
+from main import BG, PANEL, LINE, TEXT, MUTED, button, label, listbox, entry, parse_slides
 
 
 def names(con):
@@ -28,7 +30,9 @@ def save_items(con, pid, items):
             "VALUES(?,?,?,?,?)", [(pid, i, *item) for i, item in enumerate(items)])
 
 
-OPTIONS = {"scale": 100, "color": "white", "background": ""}
+CHORD = re.compile(r"\[[A-G][#b]?(?:maj|min|m|sus|dim|aug|add)?\d{0,2}(?:/[A-G][#b]?)?\]")
+OPTIONS = {"scale": 100, "color": "white", "background": "", "shadow": 1, "instant": 1,
+           "theme": "light", "ui_size": 100, "start_page": "Live"}
 
 
 def render(canvas, width, height, text, path, mode):
@@ -36,7 +40,13 @@ def render(canvas, width, height, text, path, mode):
     canvas.delete("all")
     if mode == "black":
         return
+    text = CHORD.sub("", text)  # the audience never sees chords
     path = path or OPTIONS["background"]
+    if not path:  # default gradient: red to amber
+        for i in range(48):
+            color = f"#{110 + i * 2:02x}{20 + i * 2:02x}14"
+            canvas.create_rectangle(0, i * height // 48, width, (i + 1) * height // 48 + 1,
+                                    fill=color, width=0)
     if path:
         key = (path, width, height)
         if getattr(canvas, "key", None) != key:
@@ -64,7 +74,8 @@ def render(canvas, width, height, text, path, mode):
         if box[3] - box[1] <= height * .9 or size <= 8:
             break
         size -= 2
-    for offset, color in ((shift, "black"), (0, OPTIONS["color"])):
+    layers = ((shift, "black"),) if OPTIONS["shadow"] else ()
+    for offset, color in layers + ((0, OPTIONS["color"]),):
         canvas.create_text(width // 2 + offset, height // 2 + offset, text=text, fill=color,
                            font=font, width=int(width * .9), justify="center")
 
@@ -104,41 +115,57 @@ class PresentationPage(tk.Frame):
         super().__init__(parent, bg=BG, padx=16, pady=16)
         self.db, self.pid, self.items, self.deck = db, None, [], []
         self.output, self.screen, self.mode, self.live = None, None, "", None
+        self.video = None
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
 
-        left, middle, right = (tk.Frame(self, bg=BG) for _ in range(3))
-        left.grid(row=0, column=0, sticky="ns")
-        middle.grid(row=0, column=1, sticky="nsew", padx=16)
-        right.grid(row=0, column=2, sticky="ns")
+        left, middle, right = (
+            tk.Frame(self, bg=PANEL, padx=14, pady=14,
+                     highlightthickness=1, highlightbackground=LINE)
+            for _ in range(3))
+        left.grid(row=0, column=0, sticky="nsew")
+        middle.grid(row=0, column=1, sticky="nsew", padx=12)
+        right.grid(row=0, column=2, sticky="nsew")
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(4, weight=1)
+        middle.columnconfigure(0, weight=1)
+        middle.rowconfigure(1, weight=1)
+        right.columnconfigure(0, weight=1)
 
-        label(left, "Presentation").pack(fill="x")
+        label(left, "PRESENTATION", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 6))
         self.picker = ttk.Combobox(left, state="readonly")
-        self.picker.pack(fill="x")
+        self.picker.pack(fill="x", ipady=2)
         self.picker.bind("<<ComboboxSelected>>",
                          lambda _: self.open(self.ids[self.picker.current()]))
         self.row(left, ("New", self.create), ("Delete", self.remove_presentation))
-        label(left, "Order of service (saved automatically)").pack(fill="x")
+        label(left, "Order of service", fg=TEXT,
+              font=("TkDefaultFont", 10, "bold")).pack(fill="x", pady=(8, 2))
+        label(left, "Saved automatically", fg=MUTED).pack(fill="x", pady=(0, 5))
         self.order = listbox(left, width=32, height=10)
         self.order.pack(fill="both", expand=True)
         self.order.bind("<<ListboxSelect>>", lambda _: self.show_item())
         self.row(left, ("Up", lambda: self.move(-1)), ("Down", lambda: self.move(1)),
                  ("Remove", self.remove_item))
-        label(left, "Song").pack(fill="x")
+        label(left, "ADD A SONG", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(12, 4))
         self.song = ttk.Combobox(left, state="readonly")
-        self.song.pack(fill="x")
+        self.song.pack(fill="x", ipady=2)
         self.row(left, ("Add song", self.add_song))
-        label(left, "Text slide (Welcome, Sermon…)").pack(fill="x")
+        label(left, "ADD A TEXT SLIDE", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(12, 4))
         self.text = tk.StringVar()
         entry(left, self.text).pack(fill="x", ipady=4)
         self.row(left, ("Add text", self.add_text))
 
-        label(middle, "Slides").pack(fill="x")
+        label(middle, "SLIDES", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).grid(row=0, column=0, sticky="w", pady=(0, 8))
         self.slides = listbox(middle, font=("TkDefaultFont", 12))
-        self.slides.pack(fill="both", expand=True)
+        self.slides.grid(row=1, column=0, sticky="nsew")
         self.slides.bind("<<ListboxSelect>>", lambda _: self.update_views(True))
 
-        label(right, "Preview").pack(fill="x")
+        label(right, "LIVE PREVIEW", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 8))
         self.preview = tk.Canvas(right, width=384, height=216, bg="black", highlightthickness=0)
         self.preview.pack()
         self.row(right, ("Previous", lambda: self.step(-1)), ("Next", lambda: self.step(1)))
@@ -290,7 +317,31 @@ class PresentationPage(tk.Frame):
     def go_live(self):
         self.send(self.current())
 
+    def play_video(self, path):
+        """Play a video inside the output window with mpv."""
+        if not shutil.which("mpv"):
+            messagebox.showerror("mpv needed", "Install mpv to play video.\n"
+                                 "Ubuntu: sudo apt install mpv")
+            return
+        self.send(("", ""))
+        self.output.update()
+        env = dict(os.environ)
+        env.pop("WAYLAND_DISPLAY", None)  # embedding needs X11 / XWayland
+        self.video = subprocess.Popen(
+            ["mpv", f"--wid={self.screen.winfo_id()}", "--no-terminal", "--osc=no",
+             "--no-input-default-bindings", "--input-vo-keyboard=no", path], env=env)
+
+    def stop_video(self):
+        if self.video:
+            self.video.terminate()
+            try:
+                self.video.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.video.kill()
+            self.video = None
+
     def send(self, slide):
+        self.stop_video()
         self.mode, self.live = "", slide
         if not self.output:
             self.output = tk.Toplevel(self, bg="black")
@@ -318,10 +369,12 @@ class PresentationPage(tk.Frame):
         self.output.attributes("-fullscreen", not self.output.attributes("-fullscreen"))
 
     def toggle(self, mode):
+        self.stop_video()
         self.mode = "" if self.mode == mode else mode
         self.draw_output()
 
     def close_output(self):
+        self.stop_video()
         if self.output:
             self.output.destroy()
             self.output, self.screen = None, None

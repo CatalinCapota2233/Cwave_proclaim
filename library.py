@@ -2,13 +2,11 @@
 import json
 import os
 import sqlite3
-import subprocess
-import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 
-from main import BG, TEXT, button, label, listbox
+from main import BG, FIELD, TEXT, button, label, listbox
 from presentation import OPTIONS, render, names, load_items, save_items
 
 IMAGES, VIDEOS = (".png", ".gif"), (".mp4", ".mkv", ".avi", ".mov", ".webm")
@@ -35,7 +33,8 @@ class MediaPage(tk.Frame):
         self.info.pack(fill="x")
         for name, command in (("Add files", self.add), ("Remove from library", self.remove),
                               ("Show image on screen (Enter)", self.show),
-                              ("Open video in system player", self.play),
+                              ("Play video on screen", self.play),
+                              ("Stop video", live.stop_video),
                               ("Black (B)", lambda: live.toggle("black")),
                               ("Close output", live.close_output)):
             button(right, name, command).pack(fill="x", pady=(8, 0))
@@ -81,15 +80,8 @@ class MediaPage(tk.Frame):
 
     def play(self):
         path = self.selected()
-        if not path.lower().endswith(VIDEOS) or not os.path.exists(path):
-            return
-        try:
-            if sys.platform == "win32":
-                os.startfile(path)
-            else:
-                subprocess.Popen(["xdg-open", path])
-        except OSError as error:
-            messagebox.showerror("Cannot open video", str(error))
+        if path.lower().endswith(VIDEOS) and os.path.exists(path):
+            self.live.play_video(path)
 
     def key(self, event):
         if event.keysym == "Return":
@@ -101,7 +93,7 @@ class MediaPage(tk.Frame):
 def load_options(con):
     for key, value in con.execute("SELECT key, value FROM settings"):
         if key in OPTIONS:
-            OPTIONS[key] = int(value) if key == "scale" else value
+            OPTIONS[key] = int(value) if key in ("scale", "shadow", "instant", "ui_size") else value
 
 
 def export_data(db, path):
@@ -147,29 +139,64 @@ class SettingsPage(tk.Frame):
     def __init__(self, parent, db, songs):
         super().__init__(parent, bg=BG, padx=32, pady=24)
         self.db, self.songs = db, songs
-        label(self, "Projected text size (%)").pack(fill="x")
-        self.scale = tk.Scale(self, from_=60, to=160, orient="horizontal", length=320,
-                              bg=BG, fg=TEXT, highlightthickness=0)
+        left, right = tk.Frame(self, bg=BG), tk.Frame(self, bg=BG)
+        left.pack(side="left", anchor="n", padx=(0, 64))
+        right.pack(side="left", anchor="n")
+
+        self.heading(left, "Appearance")
+        self.theme = self.choice(left, "Theme", ["light", "dark"], OPTIONS["theme"])
+        self.ui_size = self.choice(left, "Interface size (%)", ["90", "100", "115", "130"],
+                                   str(OPTIONS["ui_size"]))
+        self.start_page = self.choice(left, "Page shown at start",
+                                      ["Live", "Dashboard", "Songs", "Bible", "Presentations"],
+                                      OPTIONS["start_page"])
+        self.heading(left, "Live")
+        self.instant = self.check(left, "Enter on a Bible reference projects it at once",
+                                  OPTIONS["instant"])
+
+        self.heading(right, "Projection")
+        label(right, "Projected text size (%)").pack(fill="x")
+        self.scale = tk.Scale(right, from_=60, to=160, orient="horizontal", length=320,
+                              bg=BG, fg=TEXT, troughcolor=FIELD, highlightthickness=0)
         self.scale.set(OPTIONS["scale"])
         self.scale.pack(anchor="w")
-        label(self, "Text colour").pack(fill="x", pady=(12, 0))
-        self.color = ttk.Combobox(self, state="readonly", values=["white", "yellow", "cyan"])
-        self.color.set(OPTIONS["color"])
-        self.color.pack(anchor="w")
-        label(self, "Default background (used when a slide has none)").pack(fill="x", pady=(12, 0))
-        self.background = label(self, OPTIONS["background"] or "None", fg=TEXT)
+        self.color = self.choice(right, "Text colour", ["white", "yellow", "cyan"],
+                                 OPTIONS["color"])
+        self.shadow = self.check(right, "Text shadow", OPTIONS["shadow"])
+        label(right, "Default background (used when a slide has none)").pack(fill="x", pady=(8, 0))
+        self.chosen = OPTIONS["background"]
+        self.background = label(right, self.chosen or "None", fg=TEXT, wraplength=320)
         self.background.pack(fill="x")
-        row = tk.Frame(self, bg=BG)
+        row = tk.Frame(right, bg=BG)
         row.pack(anchor="w")
         button(row, "Choose image", self.choose).pack(side="left")
         button(row, "Remove", lambda: self.set_background("")).pack(side="left", padx=8)
-        button(self, "Save settings", self.save, primary=True).pack(anchor="w", pady=20)
-        label(self, "Backup: songs and presentations (not Bibles or image files)").pack(fill="x")
-        row = tk.Frame(self, bg=BG)
+
+        button(left, "Save settings", self.save, primary=True).pack(anchor="w", pady=20)
+        self.heading(right, "Backup")
+        label(right, "Songs and presentations (not Bibles or image files)").pack(fill="x")
+        row = tk.Frame(right, bg=BG)
         row.pack(anchor="w", pady=6)
         button(row, "Export JSON", self.export).pack(side="left")
         button(row, "Import JSON", self.restore).pack(side="left", padx=8)
-        self.chosen = OPTIONS["background"]
+
+    def heading(self, parent, text):
+        label(parent, text, fg=TEXT, font=("TkDefaultFont", 11, "bold")).pack(
+            fill="x", pady=(12, 6))
+
+    def choice(self, parent, text, values, current):
+        label(parent, text).pack(fill="x", pady=(8, 0))
+        box = ttk.Combobox(parent, state="readonly", values=values, width=24)
+        box.set(current)
+        box.pack(anchor="w")
+        return box
+
+    def check(self, parent, text, value):
+        variable = tk.IntVar(value=value)
+        tk.Checkbutton(parent, text=text, variable=variable, bg=BG, fg=TEXT,
+                       activebackground=BG, activeforeground=TEXT, selectcolor=FIELD,
+                       highlightthickness=0).pack(anchor="w", pady=(8, 0))
+        return variable
 
     def set_background(self, path):
         self.chosen = path
@@ -181,12 +208,19 @@ class SettingsPage(tk.Frame):
             self.set_background(path)
 
     def save(self):
+        before = OPTIONS["theme"], OPTIONS["ui_size"]
         OPTIONS.update(scale=int(self.scale.get()), color=self.color.get(),
-                       background=self.chosen)
+                       background=self.chosen, shadow=self.shadow.get(),
+                       instant=self.instant.get(), theme=self.theme.get(),
+                       ui_size=int(self.ui_size.get()), start_page=self.start_page.get())
         with self.db.con:
             self.db.con.executemany("INSERT OR REPLACE INTO settings VALUES(?,?)",
                                     [(k, str(v)) for k, v in OPTIONS.items()])
-        messagebox.showinfo("Settings", "Saved. They apply from the next slide you show.")
+        if before == (OPTIONS["theme"], OPTIONS["ui_size"]):
+            messagebox.showinfo("Settings", "Saved. They apply from the next slide you show.")
+        elif messagebox.askyesno("Settings", "Theme and size need a restart.\n"
+                                 "Restart now? The projection will close."):
+            self.winfo_toplevel().restart()
 
     def export(self):
         path = filedialog.asksaveasfilename(defaultextension=".json",

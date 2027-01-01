@@ -5,7 +5,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 
-from main import BG, button, label, listbox, entry
+from main import BG, PANEL, LINE, TEXT, button, label, listbox, entry
 from presentation import render
 
 
@@ -32,8 +32,9 @@ class BiblePage(tk.Frame):
         self.columnconfigure(2, weight=1)
         self.rowconfigure(1, weight=1)
 
-        top = tk.Frame(self, bg=BG)
-        top.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 10))
+        top = tk.Frame(self, bg=PANEL, padx=12, pady=10,
+                       highlightthickness=1, highlightbackground=LINE)
+        top.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 12))
         button(top, "Import Bible (JSON)", self.load_file, primary=True).pack(side="left")
         self.translation = ttk.Combobox(top, state="readonly", width=20)
         self.translation.pack(side="left", padx=10)
@@ -53,8 +54,11 @@ class BiblePage(tk.Frame):
         self.list.bind("<<ListboxSelect>>", lambda _: self.draw())
         self.list.bind("<Double-Button-1>", lambda _: self.show_verses())
 
-        right = tk.Frame(self, bg=BG)
+        right = tk.Frame(self, bg=PANEL, padx=12, pady=12,
+                         highlightthickness=1, highlightbackground=LINE)
         right.grid(row=1, column=3, sticky="n")
+        label(right, "SCRIPTURE PREVIEW", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 8))
         self.preview = tk.Canvas(right, width=352, height=198, bg="black", highlightthickness=0)
         self.preview.pack()
         for name, command in (("Show on screen (Enter)", self.show_verses),

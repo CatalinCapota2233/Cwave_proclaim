@@ -2,16 +2,15 @@
 """Cwave Proclaim: main window, navigation, database, song manager."""
 import math
 import os
+import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import unicodedata
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk, filedialog, messagebox
-
-BG, PANEL, FIELD = "#17191d", "#20232a", "#2a2e37"
-LINE, TEXT, MUTED, ACCENT = "#3a3f4b", "#eceef2", "#969daa", "#3d7eff"
+from tkinter import ttk, filedialog, messagebox, font as tkfont
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
@@ -46,7 +45,7 @@ def parse_slides(text):
         elif current:
             label = ""
             first = current[0].strip()
-            if first.startswith("[") and first.endswith("]"):
+            if re.fullmatch(r"\[[^\[\]]{2,}\]", first) and not re.match(r"\[[A-G][#bm\d/]", first):
                 label, current = first[1:-1].strip(), current[1:]
             blocks.append((label, "\n".join(current)))
             current = []
@@ -71,6 +70,36 @@ def data_path():
     if old.exists() and not database.exists():
         shutil.copy(old, database)
     return database
+
+
+THEMES = {
+    "light": dict(BG="#f4f6fa", PANEL="#ffffff", FIELD="#f8f9fc", LINE="#e2e7ef",
+                  TEXT="#172338", MUTED="#718096", ACCENT="#4f5fd5", ACCENT_TEXT="#4f5fd5",
+                  HOVER="#edf1f7", SELECT="#e9ecff", HERO="#e9edff", OK_BG="#ecf7f1",
+                  OK_FG="#25805a", CHORD_FG="#a15b00"),
+    "dark": dict(BG="#10151f", PANEL="#18202d", FIELD="#222b3a", LINE="#2f3a4d",
+                 TEXT="#e8edf5", MUTED="#9aa7bb", ACCENT="#5563d8", ACCENT_TEXT="#aab4ff",
+                 HOVER="#2c374a", SELECT="#303a6b", HERO="#232b52", OK_BG="#17352a",
+                 OK_FG="#6fd6a4", CHORD_FG="#f0b45a"),
+}
+
+
+def load_prefs():
+    """Theme and size must be known before the first widget is created."""
+    try:
+        con = sqlite3.connect(data_path())
+        try:
+            return dict(con.execute("SELECT key, value FROM settings"))
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return {}  # first start: no database yet
+
+
+PREFS = load_prefs()
+COLORS = THEMES.get(PREFS.get("theme"), THEMES["light"])
+(BG, PANEL, FIELD, LINE, TEXT, MUTED, ACCENT, ACCENT_TEXT, HOVER, SELECT, HERO, OK_BG,
+ OK_FG, CHORD_FG) = COLORS.values()
 
 
 class Database:
@@ -135,26 +164,36 @@ class Database:
 
 def button(parent, label, command, primary=False, **options):
     return tk.Button(parent, text=label, command=command, relief="flat", bd=0,
-                     bg=ACCENT if primary else FIELD, fg=TEXT, activebackground=LINE,
-                     activeforeground=TEXT, disabledforeground="#5d636e",
-                     padx=12, pady=6, **options)
+                     bg=ACCENT if primary else FIELD, fg="#ffffff" if primary else TEXT,
+                     activebackground="#414fc0" if primary else HOVER,
+                     activeforeground="#ffffff" if primary else TEXT,
+                     disabledforeground="#aab2c0", padx=14, pady=8,
+                     highlightthickness=1 if not primary else 0,
+                     highlightbackground=LINE, highlightcolor=LINE, cursor="hand2",
+                     font=("TkDefaultFont", 10, "bold" if primary else "normal"),
+                     **options)
 
 
 def label(parent, text, **options):
     options.setdefault("fg", MUTED)
+    options.setdefault("font", ("TkDefaultFont", 9))
     return tk.Label(parent, text=text, bg=parent["bg"], anchor="w", **options)
 
 
 def listbox(parent, **options):
-    return tk.Listbox(parent, bg=FIELD, fg=TEXT, selectbackground=ACCENT, relief="flat",
+    options.setdefault("font", ("TkDefaultFont", 10))
+    options.setdefault("activestyle", "none")
+    return tk.Listbox(parent, bg=PANEL, fg=TEXT, selectbackground=SELECT,
+                      selectforeground=TEXT, relief="flat",
                       highlightthickness=1, highlightbackground=LINE,
-                      exportselection=False, activestyle="none", **options)
+                      exportselection=False, **options)
 
 
 def entry(parent, variable):
     return tk.Entry(parent, textvariable=variable, bg=FIELD, fg=TEXT, relief="flat",
                     insertbackground=TEXT, highlightthickness=1,
-                    highlightbackground=LINE, highlightcolor=ACCENT)
+                    highlightbackground=LINE, highlightcolor=ACCENT,
+                    font=("TkDefaultFont", 10), bd=0)
 
 
 class SongPage(tk.Frame):
@@ -172,8 +211,11 @@ class SongPage(tk.Frame):
         self.refresh()
 
     def _build_list(self):
-        side = tk.Frame(self, bg=BG)
-        side.grid(row=0, column=0, sticky="ns", padx=(0, 16))
+        side = tk.Frame(self, bg=PANEL, padx=14, pady=14,
+                        highlightthickness=1, highlightbackground=LINE)
+        side.grid(row=0, column=0, sticky="ns", padx=(0, 12))
+        label(side, "SONG LIBRARY", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 5))
         label(side, "Search titles and lyrics").pack(fill="x")
         self.search_entry = entry(side, self.query)
         self.search_entry.pack(fill="x", ipady=4, pady=(2, 8))
@@ -183,32 +225,40 @@ class SongPage(tk.Frame):
         self.songs.bind("<<ListboxSelect>>", self.on_select)
 
     def _build_editor(self):
-        box = tk.Frame(self, bg=BG)
+        box = tk.Frame(self, bg=PANEL, padx=16, pady=14,
+                       highlightthickness=1, highlightbackground=LINE)
         box.grid(row=0, column=1, sticky="nsew")
+        label(box, "EDIT SONG", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 8))
         label(box, "Title").pack(fill="x")
         entry(box, self.title).pack(fill="x", ipady=5, pady=(2, 8))
         label(box, "Category (pick one or type a new one)").pack(fill="x")
         self.combo = ttk.Combobox(box, textvariable=self.category)
         self.combo.pack(fill="x", pady=(2, 8))
         label(box, "Lyrics: blank line = new slide; [Verse 1] or [Chorus] names it").pack(fill="x")
-        bar = tk.Frame(box, bg=BG)
+        bar = tk.Frame(box, bg=PANEL)
         bar.pack(side="bottom", fill="x", pady=(8, 0))
         button(bar, "Save song", self.save, primary=True).pack(side="left")
         button(bar, "Delete song", self.delete).pack(side="right")
         self.lyrics = tk.Text(box, bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
-                              undo=True, wrap="word", width=20, height=10, padx=10, pady=8,
+                              highlightthickness=1, highlightbackground=LINE,
+                              highlightcolor=ACCENT, undo=True, wrap="word",
+                              width=20, height=10, padx=12, pady=10,
                               font=("TkDefaultFont", 12))
         self.lyrics.pack(fill="both", expand=True, pady=(2, 0))
         self.lyrics.bind("<KeyRelease>", lambda _: self.show_slides())
 
     def _build_preview(self):
-        side = tk.Frame(self, bg=BG)
-        side.grid(row=0, column=2, sticky="ns", padx=(16, 0))
+        side = tk.Frame(self, bg=PANEL, padx=14, pady=14,
+                        highlightthickness=1, highlightbackground=LINE)
+        side.grid(row=0, column=2, sticky="ns", padx=(12, 0))
+        label(side, "SLIDE PREVIEW", fg=TEXT,
+              font=("TkDefaultFont", 9, "bold")).pack(fill="x", pady=(0, 5))
         label(side, "Slide order").pack(fill="x")
         self.slides = listbox(side, height=10, width=24)
         self.slides.pack(fill="both", expand=True, pady=(2, 8))
         self.slides.bind("<<ListboxSelect>>", lambda _: self.draw())
-        moves = tk.Frame(side, bg=BG)
+        moves = tk.Frame(side, bg=PANEL)
         moves.pack(fill="x")
         button(moves, "Move up", lambda: self.move(-1)).pack(side="left")
         button(moves, "Move down", lambda: self.move(1)).pack(side="left", padx=8)
@@ -216,10 +266,19 @@ class SongPage(tk.Frame):
         self.canvas.pack(pady=8)
         self.bg_label = label(side, "")
         self.bg_label.pack(fill="x")
-        row = tk.Frame(side, bg=BG)
+        row = tk.Frame(side, bg=PANEL)
         row.pack(fill="x", pady=(4, 0))
         button(row, "Choose background", self.choose_background).pack(side="left")
         button(row, "Remove", lambda: self.set_background("")).pack(side="left", padx=8)
+
+    def sync(self):
+        """Show changes made elsewhere, unless this editor has unsaved work."""
+        if self.state() == self.saved:
+            if self.song_id in [r[0] for r in self.db.search()]:
+                self.fill(self.song_id, *self.db.load(self.song_id))
+            else:
+                self.clear()
+        self.refresh()
 
     # Editor state
     def state(self):
@@ -371,84 +430,213 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Cwave Proclaim")
-        self.geometry("1200x720")
-        self.minsize(1050, 650)
+        self.geometry("1360x740")
+        self.minsize(1220, 650)
         self.configure(bg=BG)
         style = ttk.Style(self)
         style.theme_use("clam")
-        style.configure("TCombobox", fieldbackground=FIELD, background=FIELD,
-                        foreground=TEXT, arrowcolor=TEXT, bordercolor=LINE)
-        for option, value in (("background", FIELD), ("foreground", TEXT)):
+        style.configure(".", bordercolor=LINE, lightcolor=PANEL, darkcolor=PANEL,
+                        foreground=TEXT, background=PANEL, fieldbackground=FIELD,
+                        troughcolor=FIELD)
+        style.configure("TCombobox", fieldbackground=FIELD, background=PANEL,
+                        foreground=TEXT, arrowcolor=MUTED, bordercolor=LINE,
+                        padding=(8, 6), relief="flat")
+        style.map("TCombobox", fieldbackground=[("readonly", PANEL)],
+                  foreground=[("readonly", TEXT)], selectbackground=[("readonly", PANEL)],
+                  selectforeground=[("readonly", TEXT)])
+        style.configure("TNotebook", background=PANEL, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 9),
+                        borderwidth=0)
+        style.map("TNotebook.Tab", background=[("selected", SELECT)],
+                  foreground=[("selected", ACCENT_TEXT)])
+        style.configure("Vertical.TScrollbar", background=FIELD, troughcolor=PANEL,
+                        bordercolor=PANEL, arrowsize=12)
+        for option, value in (("background", PANEL), ("foreground", TEXT)):
             self.option_add(f"*TCombobox*Listbox.{option}", value)
         self.db = Database(data_path())
+        self.scale_interface()
 
-        nav = tk.Frame(self, bg=PANEL, padx=10, pady=14)
-        nav.pack(side="left", fill="y")
-        label(nav, "Cwave Proclaim", fg=TEXT, font=("TkDefaultFont", 14, "bold")).pack(
-            fill="x", pady=(0, 16))
+        sidebar = tk.Frame(self, bg="#152238", width=238)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        brand = tk.Frame(sidebar, bg="#152238", padx=22, pady=25)
+        brand.pack(fill="x")
+        tk.Label(brand, text="C", bg=ACCENT, fg="#ffffff", width=2, height=1,
+                 font=("TkDefaultFont", 15, "bold")).pack(side="left", padx=(0, 11))
+        tk.Label(brand, text="CWAVE\nPROCLAIM", bg="#152238", fg="#ffffff",
+                 justify="left", anchor="w",
+                 font=("TkDefaultFont", 10, "bold")).pack(side="left")
+        tk.Frame(sidebar, bg="#2a3a54", height=1).pack(fill="x", padx=20, pady=(0, 23))
         self.nav = {}
-        for name, phase in (("Dashboard", 0), ("Songs", 0), ("Bible", 0), ("Media", 0),
-                            ("Presentations", 0), ("Schedule", "later"), ("Settings", 0)):
-            item = button(nav, f"{name} ({phase if phase == 'later' else f'phase {phase}'})" if phase else name,
-                          lambda n=name: self.show(n), anchor="w", width=20)
-            item.pack(fill="x", pady=2)
-            if phase:
-                item["state"] = "disabled"
-            self.nav[name] = item
+        self.nav_group(sidebar, "WORKSPACE", ("Live", "Presentations", "Schedule"))
+        self.nav_group(sidebar, "LIBRARY", ("Songs", "Bible", "Media"))
+        self.nav_group(sidebar, "APP", ("Dashboard", "Settings"))
+        tk.Frame(sidebar, bg="#2a3a54", height=1).pack(side="bottom", fill="x",
+                                                       padx=20, pady=(0, 14))
+        tk.Label(sidebar, text="WORSHIP PRESENTATION\nMade for your community",
+                 bg="#152238", fg="#9aa9be", justify="left", anchor="w",
+                 font=("TkDefaultFont", 8), padx=22, pady=0).pack(side="bottom", fill="x",
+                                                                  pady=(0, 19))
 
-        area = tk.Frame(self, bg=BG)
-        area.pack(side="left", fill="both", expand=True)
+        shell = tk.Frame(self, bg=BG)
+        shell.pack(side="left", fill="both", expand=True)
+        self.header = tk.Frame(shell, bg=PANEL, padx=32, pady=19,
+                               highlightthickness=1, highlightbackground=LINE)
+        self.header.pack(side="top", fill="x")
+        header_copy = tk.Frame(self.header, bg=PANEL)
+        header_copy.pack(side="left", fill="x", expand=True)
+        self.page_title = tk.Label(header_copy, text="", bg=PANEL, fg=TEXT, anchor="w",
+                                   font=("TkDefaultFont", 17, "bold"))
+        self.page_title.pack(anchor="w")
+        self.page_subtitle = tk.Label(header_copy, text="", bg=PANEL, fg=MUTED, anchor="w",
+                                      font=("TkDefaultFont", 9))
+        self.page_subtitle.pack(anchor="w", pady=(4, 0))
+        tk.Label(self.header, text="●  READY", bg=OK_BG, fg=OK_FG,
+                 padx=12, pady=7, font=("TkDefaultFont", 8, "bold")).pack(side="right")
+        button(self.header, "⚙  Settings",
+               lambda: self.show("Settings")).pack(side="right", padx=(0, 12))
+        area = tk.Frame(shell, bg=BG)
+        area.pack(side="top", fill="both", expand=True)
         area.rowconfigure(0, weight=1)
         area.columnconfigure(0, weight=1)
         self.songs = SongPage(area, self.db)
-        dashboard = tk.Frame(area, bg=BG, padx=32, pady=28)
-        self.summary = label(dashboard, "", fg=TEXT, font=("TkDefaultFont", 18))
-        self.summary.pack(fill="x")
-        label(dashboard, "Recently edited").pack(fill="x", pady=(20, 6))
-        self.recent = label(dashboard, "", fg=TEXT, justify="left")
-        self.recent.pack(fill="x")
-        button(dashboard, "New song", self.new_song, primary=True).pack(anchor="w", pady=20)
+        dashboard = tk.Frame(area, bg=BG, padx=28, pady=24)
+        hero = tk.Frame(dashboard, bg=HERO, padx=24, pady=22)
+        hero.pack(fill="x", pady=(0, 18))
+        tk.Label(hero, text="WELCOME TO CWAVE PROCLAIM", bg=HERO, fg=ACCENT_TEXT,
+                 font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill="x")
+        self.summary = tk.Label(hero, text="", bg=HERO, fg=TEXT,
+                                font=("TkDefaultFont", 21, "bold"), anchor="w")
+        self.summary.pack(fill="x", pady=(5, 3))
+        tk.Label(hero, text="Prepare songs, Scripture and presentations for your next service.",
+                 bg=HERO, fg=MUTED, font=("TkDefaultFont", 10),
+                 anchor="w").pack(fill="x")
+        button(hero, "＋  Create a song", self.new_song, primary=True).pack(anchor="w", pady=(16, 0))
+        self.dashboard_cards = tk.Frame(dashboard, bg=BG)
+        self.dashboard_cards.pack(fill="x", pady=(0, 18))
+        self.song_card_value = self.metric_card(self.dashboard_cards, "SONGS", "0")
+        self.show_card_value = self.metric_card(self.dashboard_cards, "PRESENTATIONS", "0")
+        recent_card = tk.Frame(dashboard, bg=PANEL, padx=20, pady=18,
+                               highlightthickness=1, highlightbackground=LINE)
+        recent_card.pack(fill="x")
+        tk.Label(recent_card, text="Recently edited", bg=PANEL, fg=TEXT,
+                 font=("TkDefaultFont", 12, "bold"), anchor="w").pack(fill="x")
+        self.recent = tk.Label(recent_card, text="", bg=PANEL, fg=MUTED,
+                               justify="left", anchor="w", font=("TkDefaultFont", 10))
+        self.recent.pack(fill="x", pady=(10, 0))
         from presentation import PresentationPage  # imported here to avoid a cycle
         self.live = PresentationPage(area, self.db)
         from bible import BiblePage
         from library import MediaPage, SettingsPage, load_options
         load_options(self.db.con)
+        from schedule import SchedulePage
+        from workspace import WorkspacePage
         self.bible = BiblePage(area, self.db, self.live)
         self.pages = {"Dashboard": dashboard, "Songs": self.songs, "Presentations": self.live,
                       "Bible": self.bible,
                       "Media": MediaPage(area, self.db, self.live),
-                      "Settings": SettingsPage(area, self.db, self.songs)}
+                      "Settings": SettingsPage(area, self.db, self.songs),
+                      "Schedule": SchedulePage(area, self.db, self.open_presentation),
+                      "Live": WorkspacePage(area, self.db, self.live, self.songs)}
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
 
         self.bind("<Control-n>", lambda _: self.new_song())
-        self.bind("<Control-s>", lambda _: self.page == "Songs" and self.songs.save())
+        self.bind("<Control-s>", lambda _: self.songs.save() if self.page == "Songs" else self.page == "Live" and self.pages["Live"].save())
         self.bind("<Control-f>", lambda _: (self.show("Songs"), self.songs.search_entry.focus_set()))
-        keyed = {n: self.pages[n] for n in ("Presentations", "Bible", "Media")}
+        keyed = {n: self.pages[n] for n in ("Live", "Presentations", "Bible", "Media")}
         self.bind("<Key>", lambda e: self.page in keyed and keyed[self.page].key(e))
         self.protocol("WM_DELETE_WINDOW", self.close)
-        self.show("Dashboard")
+        start = PREFS.get("start_page")
+        self.show(start if start in self.pages else "Live")
+
+    def scale_interface(self):
+        """Fonts only; the projected slide has its own size setting."""
+        factor = int(PREFS.get("ui_size", 100)) / 100
+        if factor == 1:
+            return
+        self.tk.call("tk", "scaling", float(self.tk.call("tk", "scaling")) * factor)
+        for name in ("TkDefaultFont", "TkTextFont"):  # may be sized in pixels
+            named = tkfont.nametofont(name)
+            if named.cget("size") < 0:
+                named.configure(size=round(named.cget("size") * factor))
+
+    def restart(self):
+        if self.close():
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve())])
+
+    def nav_group(self, parent, heading, pages):
+        icons = {"Live": "●", "Presentations": "▧", "Schedule": "▦", "Songs": "♫",
+                 "Bible": "✦", "Media": "▣", "Dashboard": "◫", "Settings": "⚙"}
+        tk.Label(parent, text=heading, bg="#152238", fg="#8797ae", anchor="w",
+                 font=("TkDefaultFont", 8, "bold"), padx=22).pack(fill="x", pady=(0, 7))
+        for name in pages:
+            item = tk.Button(parent, text=f"{icons[name]}    {name}",
+                             command=lambda n=name: self.show(n),
+                             relief="flat", bd=0, bg="#152238", fg="#c5cfdd",
+                             activebackground="#263752", activeforeground="#ffffff",
+                             anchor="w", padx=15, pady=10, cursor="hand2", highlightthickness=0,
+                             font=("TkDefaultFont", 10))
+            item.pack(fill="x", padx=12, pady=2)
+            self.nav[name] = item
+        tk.Frame(parent, bg="#17243a", height=18).pack(fill="x")
+
+    def metric_card(self, parent, title, value):
+        card = tk.Frame(parent, bg=PANEL, padx=18, pady=14,
+                        highlightthickness=1, highlightbackground=LINE)
+        card.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        tk.Label(card, text=title, bg=PANEL, fg=MUTED, anchor="w",
+                 font=("TkDefaultFont", 8, "bold")).pack(fill="x")
+        number = tk.Label(card, text=value, bg=PANEL, fg=TEXT, anchor="w",
+                          font=("TkDefaultFont", 19, "bold"))
+        number.pack(fill="x", pady=(4, 0))
+        return number
 
     def show(self, name):
         if name == "Dashboard":
             count = len(self.db.search())
             self.summary["text"] = f"{count} song{'s' if count != 1 else ''} in your library"
+            self.song_card_value["text"] = str(count)
+            self.show_card_value["text"] = str(
+                self.db.con.execute("SELECT COUNT(*) FROM presentations").fetchone()[0])
             self.recent["text"] = "\n".join(r[0] for r in self.db.recent()) or "No songs yet."
+        titles = {
+            "Live": ("Live workspace", "Build an agenda, prepare lyrics and control the screen."),
+            "Dashboard": ("Dashboard", "A quick overview of your worship library."),
+            "Songs": ("Song library", "Create, organize and preview song slides."),
+            "Bible": ("Bible", "Browse, search and project Scripture."),
+            "Media": ("Media library", "Manage background images and video."),
+            "Presentations": ("Presentations", "Arrange slides and control your live output."),
+            "Schedule": ("Service schedule", "Plan upcoming services and open their presentations."),
+            "Settings": ("Settings & backup", "Customize projection and manage your data."),
+        }
+        title, subtitle = titles[name]
+        self.page_title["text"], self.page_subtitle["text"] = title, subtitle
         self.page = name
-        if name == "Presentations":
-            self.live.reload()
+        if name == "Songs":
+            self.songs.sync()
+        if name in ("Live", "Presentations", "Schedule"):
+            self.pages[name].reload()
         self.pages[name].tkraise()
         for key, item in self.nav.items():
-            item["bg"] = ACCENT if key == name else FIELD
+            item.configure(bg="#2c4263" if key == name else "#152238",
+                           fg="#ffffff" if key == name else "#d3d9e5")
+
+    def open_presentation(self, pid):
+        self.live.pid = pid
+        self.show("Presentations")
 
     def new_song(self):
         self.show("Songs")
         self.songs.new()
 
     def close(self):
-        if self.songs.confirm_discard():
+        if self.pages["Live"].confirm() and self.songs.confirm_discard():
+            self.live.stop_video()
             self.db.con.close()
             self.destroy()
+            return True
+        return False
 
 
 if __name__ == "__main__":
